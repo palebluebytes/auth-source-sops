@@ -2,9 +2,18 @@ EMACS ?= emacs
 SRC = auth-source-sops.el
 ELC = $(SRC:.el=.elc)
 
-.PHONY: all test lint lint-package lint-doc compile clean
+.PHONY: all test lint lint-package lint-doc compile compile-tests clean
 
-all: compile lint test
+all: compile compile-tests lint test
+
+compile-tests:
+	@echo "Byte-compiling tests..."
+	@$(EMACS) -Q -batch -L . -L tests \
+		--eval "(setq byte-compile-error-on-warn t)" \
+		-f batch-byte-compile \
+		tests/test-helper.el tests/unit_tests.el \
+		tests/integration_tests.el tests/ssh_to_age_test.el
+	@rm -f tests/*.elc
 
 test: test-unit test-protocol
 

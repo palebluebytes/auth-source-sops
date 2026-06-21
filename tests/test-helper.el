@@ -7,8 +7,8 @@
 (defvar auth-source-sops-test-dir
   (file-name-directory (or load-file-name buffer-file-name)))
 
-;; Load the library
-(require 'auth-source-sops (expand-file-name "../auth-source-sops.el" auth-source-sops-test-dir))
+;; Load the library (the repo root is on load-path via `-L .')
+(require 'auth-source-sops)
 
 ;;; Fixture
 ;;

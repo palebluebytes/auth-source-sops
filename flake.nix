@@ -172,6 +172,27 @@
                 nixpkgs-fmt --check $src
                 touch $out
               '';
+
+            compile-tests =
+              let
+                emacs = emacsVersions.emacs-30-2;
+                testEnv = mkTestEnv "emacs-30-2" emacs;
+              in
+              pkgs.runCommand "compile-tests-check"
+                {
+                  nativeBuildInputs = [ testEnv ];
+                  src = ./.;
+                }
+                ''
+                  cp -r $src/* .
+                  chmod -R +w .
+                  emacs -Q -batch -L . -L tests \
+                    --eval "(setq byte-compile-error-on-warn t)" \
+                    -f batch-byte-compile \
+                    tests/test-helper.el tests/unit_tests.el \
+                    tests/integration_tests.el tests/ssh_to_age_test.el
+                  touch $out
+                '';
           };
         };
 
