@@ -4,72 +4,71 @@
 
 (require 'auth-source-sops (expand-file-name "../auth-source-sops.el" (file-name-directory (or load-file-name buffer-file-name))))
 
-(ert-deftest auth-source-sops-decrypt-yaml-test ()
-  "Test YAML parsing of decrypted content."
-  (auth-source-sops-test-with-mock-environment
-    (let* ((parsed (auth-source-sops-parse "file.yaml" "mocked-content")))
-      (should (equal (cdr (assoc 'github.com parsed)) "2"))
-      (should (equal (cdr (assoc 'github parsed)) "1")))))
+(ert-deftest auth-source-sops-parse-fixture-test ()
+  "Real JSON parsing of the fixture yields the expected top-level entries."
+  (let ((parsed (auth-source-sops-parse "file.json" (auth-source-sops-test-fixture-json))))
+    (should (equal (cdr (assoc 'github.com parsed)) "2"))
+    (should (equal (cdr (assoc 'github parsed)) "1"))))
 
 (ert-deftest auth-source-sops-search-basic-test ()
-  "Basic search functionality test."
-  (auth-source-sops-test-with-mock-environment
-    (let ((results (auth-source-sops-search :host "github.com" :backend auth-source-sops-backend)))
+  "Substring host search returns every matching entry, under both methods."
+  (auth-source-sops-test-search-both
+    (let ((results (auth-source-search :host "github.com" :max 10)))
       (should (= (length results) 6))
       (should (equal (plist-get (car results) :host) "github.com"))
       (should (equal (funcall (plist-get (car results) :secret)) "2")))))
 
 (ert-deftest auth-source-sops-search-user-test ()
-  "Test searching by user."
-  (auth-source-sops-test-with-mock-environment
+  "Test searching by user, under both methods."
+  (auth-source-sops-test-search-both
     (let ((results (auth-source-search :host "api.github.com" :user "apikey")))
       (should (= (length results) 1))
       (should (equal (plist-get (car results) :user) "apikey")))))
 
 (ert-deftest auth-source-sops-search-port-test ()
-  "Test searching by port."
-  (auth-source-sops-test-with-mock-environment
+  "Test searching by port, under both methods."
+  (auth-source-sops-test-search-both
     (let ((results (auth-source-search :host "github.com" :port 22)))
       (should (= (length results) 1))
       (should (equal (plist-get (car results) :port) 22)))))
 
 (ert-deftest auth-source-sops-search-port-and-user-test ()
-  "Test searching by port and user."
-  (auth-source-sops-test-with-mock-environment
+  "Test searching by port and user, under both methods."
+  (auth-source-sops-test-search-both
     (let ((results (auth-source-search :host "github.com" :port 22 :user "example")))
       (should (= (length results) 1))
       (should (equal (plist-get (car results) :user) "example")))))
 
 (ert-deftest auth-source-sops-list-precedence-test ()
-  "Test that the first matching entry in a list is returned."
-  (auth-source-sops-test-with-mock-environment
+  "Test that the first matching entry in a list is returned, under both methods."
+  (auth-source-sops-test-search-both
     (let ((results (auth-source-search :host "yaml-host" :user "multiple" :port 443)))
       (should (= (length results) 1))
       (should (equal (funcall (plist-get (car results) :secret)) "p443-yaml")))))
 
 (ert-deftest auth-source-sops-nested-list-test ()
-  "Test searching inside nested structures."
-  (auth-source-sops-test-with-mock-environment
+  "Test searching inside nested structures, under both methods."
+  (auth-source-sops-test-search-both
     (let ((results (auth-source-search :host "nested" :user "example")))
       (should (= (length results) 1))
       (should (equal (funcall (plist-get (car results) :secret)) "8")))))
 
 (ert-deftest auth-source-sops-search-max-results-test ()
-  "Test the :max parameter."
-  (auth-source-sops-test-with-mock-environment
+  "Test the :max parameter, under both methods."
+  (auth-source-sops-test-search-both
     (let ((results (auth-source-search :host "yaml-host" :user "multiple" :max 2)))
       (should (= (length results) 2)))))
 
 (ert-deftest auth-source-sops-repro-machine-alias-test ()
-  "Test machine alias handling."
-  (auth-source-sops-test-with-mock-environment
+  "Test machine alias handling, under both methods."
+  (auth-source-sops-test-search-both
     (let ((results (auth-source-search :host "repro-machine")))
       (should (= (length results) 1))
       (should (equal (plist-get (car results) :host) "machine.example.com")))))
 
 (ert-deftest auth-source-sops-repro-sudo-string-port-test ()
-  "Test sudo port handling."
-  (auth-source-sops-test-with-mock-environment
+  "Test sudo port handling, under both methods."
+  (auth-source-sops-test-search-both
     (let ((results (auth-source-search :host "repro-sudo")))
       (should (= (length results) 1))
       (should (equal (plist-get (car results) :port) "sudo")))))
@@ -160,10 +159,10 @@
       (should-not (auth-source-sops--check-permissions "/tmp/fake")))))
 
 (ert-deftest auth-source-sops-wildcard-host-test ()
-  "Verify wildcard host search support."
-  (auth-source-sops-test-with-mock-environment
+  "Verify wildcard host search support, under both methods."
+  (auth-source-sops-test-search-both
     (let ((results (auth-source-search :host t :max 10)))
-      (should (> (length results) 5)))))
+      (should (= (length results) 10)))))
 
 ;;; Dispatcher: unknown search method (the stricter pcase error)
 
