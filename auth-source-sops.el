@@ -97,15 +97,17 @@ Options:
             (t results))))))
 
 (defun auth-source-sops--match-p (val criteria)
-  "Return non-nil if VAL matches CRITERIA."
+  "Return non-nil if VAL matches CRITERIA.
+Matching mirrors `auth-source-search-collection': t matches anything, a
+list matches by membership, and a scalar matches by exact equality.  No
+substring or subdomain matching is performed."
   (cond
    ((eq criteria t) t)
    ((null criteria) t)
    ((listp criteria) (member val criteria))
    (t (and (stringp val)
            (stringp criteria)
-           (or (string-equal val criteria)
-               (not (not (string-match-p (regexp-quote criteria) val))))))))
+           (string-equal val criteria)))))
 
 (defun auth-source-sops--entry-matches-criteria-p (entry host user port require)
   "Check if a normalized ENTRY matches all search criteria."

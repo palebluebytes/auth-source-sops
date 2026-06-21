@@ -42,7 +42,7 @@ Configure the location of your encrypted secrets file and (optionally) your age 
 ~auth-source-sops~ supports both simple and complex secret structures. You can use either ~.yaml~ or ~.json~ files.
 
 #+begin_quote
-*Important:* When using the default ~:incremental~ search method, the *top-level key* of your YAML/JSON file acts as a search index. To find a secret for a specific host, that host's name MUST be present in the top-level key (either as the key itself or part of a hierarchical key).
+*Important:* When using the default ~:incremental~ search method, the *top-level key* of your YAML/JSON file acts as a search index. To find a secret for a specific host, that host must be the top-level key (optionally with a ~user@~ prefix and/or a ~:port~ suffix). Host matching is *exact*, mirroring Emacs ~auth-source~ — searching ~github.com~ does not match a stored ~api.github.com~.
 #+end_quote
 
 You can use the key of the YAML object to define the host/user/port criteria, or define them explicitly within the value.

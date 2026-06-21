@@ -10,12 +10,22 @@
     (should (equal (cdr (assoc 'github parsed)) "1"))))
 
 (ert-deftest auth-source-sops-search-basic-test ()
-  "Substring host search returns every matching entry, under both methods."
+  "Exact host search returns only that host's entries, under both methods."
   (auth-source-sops-test-search-both
     (let ((results (auth-source-search :host "github.com" :max 10)))
-      (should (= (length results) 6))
+      ;; github.com, example@github.com, github.com:22, example@github.com:22
+      ;; all parse to host "github.com"; api.github.com does NOT match.
+      (should (= (length results) 4))
       (should (equal (plist-get (car results) :host) "github.com"))
       (should (equal (funcall (plist-get (car results) :secret)) "2")))))
+
+(ert-deftest auth-source-sops-exact-host-match-test ()
+  "A host search must not match stored hosts that merely contain it."
+  (auth-source-sops-test-search-both
+    (let ((hosts (mapcar (lambda (r) (plist-get r :host))
+                         (auth-source-search :host "github.com" :max 10))))
+      (should (member "github.com" hosts))
+      (should-not (member "api.github.com" hosts)))))
 
 (ert-deftest auth-source-sops-search-user-test ()
   "Test searching by user, under both methods."
