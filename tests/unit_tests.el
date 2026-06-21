@@ -172,6 +172,18 @@
       (should-error (auth-source-sops--multiple-results "github.com" nil nil)
                     :type 'error))))
 
+;;; Search failure isolation (auth-source-sops-error-on-fail)
+
+(ert-deftest auth-source-sops-search-error-fallback-test ()
+  "A sops failure returns nil when `error-on-fail' is nil, else signals."
+  (auth-source-sops-test-with-mock-environment
+    (cl-letf (((symbol-function 'auth-source-sops-decrypt)
+               (lambda () (error "Sops decrypt failed: boom"))))
+      (let ((auth-source-sops-error-on-fail nil))
+        (should (null (auth-source-sops--multiple-results "github.com" nil nil))))
+      (let ((auth-source-sops-error-on-fail t))
+        (should-error (auth-source-sops--multiple-results "github.com" nil nil))))))
+
 ;;; --run-sops: failure and timeout (testing the invocation module itself,
 ;;; the one place where stubbing make-process is the right layer)
 

@@ -22,6 +22,8 @@
 (require 'json)
 
 (declare-function yaml-parse-string "yaml" (string &rest args))
+(declare-function auth-source-backend "auth-source")
+(defvar auth-source-sops-backend)
 
 (defgroup auth-source-sops nil
   "Sops integration within auth-source."
@@ -135,8 +137,6 @@ Options:
 
 (defun auth-source-sops--build-result (entry user port)
   "Build a properly formatted auth-source result from normalized ENTRY."
-  (declare-function auth-source-backend "auth-source")
-  (defvar auth-source-sops-backend)
   (let* ((entry-host (cdr (assoc 'host entry)))
          (entry-user (cdr (assoc 'user entry)))
          (entry-port (cdr (assoc 'port entry)))
@@ -274,17 +274,27 @@ decrypted unnecessarily.  Filters by HOST, USER, PORT and REQUIRE."
 
 (defun auth-source-sops--multiple-results (host user port &optional require max)
   "Execute the search using the configured search method.
-Dispatches on `auth-source-sops-search-method', signalling an error
-for an unrecognised method."
-  (pcase auth-source-sops-search-method
-    (:full (auth-source-sops--search-full host user port require max))
-    (:incremental (auth-source-sops--search-incremental host user port require max))
-    (method (error "Unknown auth-source-sops-search-method: %s" method))))
+Dispatches on `auth-source-sops-search-method', signalling an error for an
+unrecognised method.  When `auth-source-sops-error-on-fail' is nil, a sops
+failure during the search is reported and nil is returned so that other
+auth-sources can still be tried; when non-nil the failure is re-signalled."
+  (let ((search-fn
+         (pcase auth-source-sops-search-method
+           (:full #'auth-source-sops--search-full)
+           (:incremental #'auth-source-sops--search-incremental)
+           (method (error "Unknown auth-source-sops-search-method: %s" method)))))
+    (condition-case err
+        (funcall search-fn host user port require max)
+      (error
+       (if auth-source-sops-error-on-fail
+           (signal (car err) (cdr err))
+         (message "auth-source-sops: search failed (%s); skipping"
+                  (error-message-string err))
+         nil)))))
 
 (defvar auth-source-sops-backend
   (auth-source-backend
    :source "."
-   :type 'sops
    :type 'sops
    :search-function #'auth-source-sops-search)
   "Auth-source backend for sops.")
@@ -383,6 +393,16 @@ Call this if you've updated your SSH key and need to re-derive."
        (consp (car-safe val))
        (consp (car-safe (car-safe val)))))
 
+(defun auth-source-sops--array-shaped-p (branch)
+  "Return non-nil if BRANCH holds multiple credential sets.
+That is, a vector or a list of alists, as opposed to a single alist or a
+scalar secret."
+  (or (vectorp branch) (auth-source-sops--list-of-alists-p branch)))
+
+(defun auth-source-sops--branch-as-list (branch)
+  "Return the credential sets in an array-shaped BRANCH as a plain list."
+  (if (vectorp branch) (append branch nil) branch))
+
 (defun auth-source-sops-parse-entry (entry)
   (let* ((key (car entry))
          (parsed-key (auth-source-sops-entry-parse-key key))
@@ -480,11 +500,11 @@ Keys like `machine' and `password' are normalized."
       (auth-source-sops--run-sops
        (list "unset" auth-source-sops-file (format "[\"%s\"]" host-str))))
 
-    ;; 2. Save the value. If it's a list, build an array via indexed paths to circumvent sops limitations.
-    (if (or (vectorp new-val) (auth-source-sops--list-of-alists-p new-val))
-        (let ((idx 0)
-              (new-list (if (vectorp new-val) (append new-val nil) new-val)))
-          (dolist (item new-list)
+    ;; 2. Save the value. If it holds multiple credential sets, build an array
+    ;;    via indexed paths to circumvent sops limitations (see ADR-0003).
+    (if (auth-source-sops--array-shaped-p new-val)
+        (let ((idx 0))
+          (dolist (item (auth-source-sops--branch-as-list new-val))
             (auth-source-sops--run-sops
              (list "set" auth-source-sops-file
                    (format "[\"%s\"][%d]" host-str idx) (json-encode item)))
@@ -508,9 +528,9 @@ Keys like `machine' and `password' are normalized."
               (full-branch (auth-source-sops-parse auth-source-sops-file decrypted-branch))
               (indices-to-delete (mapcar (lambda (r) (plist-get r :sops-index)) key-results))
               (new-branch nil))
-         (if (not (or (vectorp full-branch) (auth-source-sops--list-of-alists-p full-branch)))
+         (if (not (auth-source-sops--array-shaped-p full-branch))
              (auth-source-sops--unset key)
-           (let ((branch-list (if (vectorp full-branch) (append full-branch nil) full-branch))
+           (let ((branch-list (auth-source-sops--branch-as-list full-branch))
                  (kept nil))
              (cl-loop for item in branch-list
                       for idx from 0
