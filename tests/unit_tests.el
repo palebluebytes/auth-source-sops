@@ -165,4 +165,100 @@
     (let ((results (auth-source-search :host t :max 10)))
       (should (> (length results) 5)))))
 
+;;; Dispatcher: unknown search method (the stricter pcase error)
+
+(ert-deftest auth-source-sops-unknown-search-method-test ()
+  "An unrecognised search method signals an error instead of defaulting."
+  (auth-source-sops-test-with-mock-environment
+    (let ((auth-source-sops-search-method :bogus))
+      (should-error (auth-source-sops--multiple-results "github.com" nil nil)
+                    :type 'error))))
+
+;;; --run-sops: failure and timeout (testing the invocation module itself,
+;;; the one place where stubbing make-process is the right layer)
+
+(ert-deftest auth-source-sops-run-sops-failure-test ()
+  "A non-zero sops exit signals an error naming the subcommand and stderr."
+  (cl-letf (((symbol-function 'auth-source-sops--ensure-age-key) (lambda () nil))
+            ((symbol-function 'set-process-query-on-exit-flag) (lambda (&rest _) nil))
+            ((symbol-function 'get-buffer-process) (lambda (_) nil))
+            ((symbol-function 'process-live-p) (lambda (_) nil))
+            ((symbol-function 'process-exit-status) (lambda (_) 1))
+            ((symbol-function 'accept-process-output) (lambda (&rest _) t))
+            ((symbol-function 'make-process)
+             (lambda (&rest args)
+               (with-current-buffer (plist-get args :stderr) (insert "boom"))
+               (funcall (plist-get args :sentinel) 'fake "exited\n")
+               'fake)))
+    (let ((err (should-error (auth-source-sops--run-sops (list "decrypt" "f"))
+                             :type 'error)))
+      (should (string-match-p "decrypt" (cadr err)))
+      (should (string-match-p "boom" (cadr err))))))
+
+(ert-deftest auth-source-sops-run-sops-timeout-test ()
+  "A sops process that never exits is killed and signals a timeout."
+  (let ((clock -1))
+    (cl-letf (((symbol-function 'auth-source-sops--ensure-age-key) (lambda () nil))
+              ((symbol-function 'set-process-query-on-exit-flag) (lambda (&rest _) nil))
+              ((symbol-function 'get-buffer-process) (lambda (_) nil))
+              ((symbol-function 'process-live-p) (lambda (_) t)) ; never finishes
+              ((symbol-function 'accept-process-output) (lambda (&rest _) t))
+              ((symbol-function 'delete-process) (lambda (_) nil))
+              ((symbol-function 'make-process) (lambda (&rest _) 'fake))
+              ((symbol-function 'float-time)
+               (lambda (&rest _) (setq clock (1+ clock)) (if (zerop clock) 0.0 1.0e6))))
+      (let ((err (should-error (auth-source-sops--run-sops (list "decrypt" "f"))
+                               :type 'error)))
+        (should (string-match-p "timed out" (cadr err)))))))
+
+;;; --save-entry: the indexed-array path (ADR-0003) and delete paths
+
+(ert-deftest auth-source-sops-save-entry-array-test ()
+  "Saving multiple credential sets writes one indexed sops set per element."
+  (auth-source-sops-test-with-mock-environment
+    (let ((set-paths nil))
+      (cl-letf (((symbol-function 'auth-source-sops--get-raw-structure) (lambda () nil))
+                ((symbol-function 'auth-source-sops--run-sops)
+                 (lambda (args)
+                   (when (member "set" args) (push (nth 2 args) set-paths))
+                   "")))
+        (auth-source-sops--save-entry
+         "arrayhost"
+         [((user . "u1") (secret . "s1")) ((user . "u2") (secret . "s2"))])
+        (should (equal (nreverse set-paths)
+                       '("[\"arrayhost\"][0]" "[\"arrayhost\"][1]")))))))
+
+(ert-deftest auth-source-sops-delete-single-entry-test ()
+  "Deleting the only credential set under a key unsets that key."
+  (auth-source-sops-test-with-mock-environment
+    (let ((unset-keys nil))
+      (cl-letf (((symbol-function 'auth-source-sops--extract-branch) (lambda (_k) "x"))
+                ((symbol-function 'auth-source-sops-parse)
+                 (lambda (_f _o) '((user . "u") (secret . "s"))))
+                ((symbol-function 'auth-source-sops--run-sops)
+                 (lambda (args)
+                   (when (member "unset" args) (push (nth 2 args) unset-keys))
+                   "")))
+        (auth-source-sops--do-delete
+         (list (list :sops-key "delhost" :sops-index 0)) nil nil nil nil)
+        (should (equal unset-keys '("[\"delhost\"]")))))))
+
+(ert-deftest auth-source-sops-delete-array-element-test ()
+  "Deleting one of several credential sets rewrites the array without it."
+  (auth-source-sops-test-with-mock-environment
+    (let ((set-paths nil))
+      (cl-letf (((symbol-function 'auth-source-sops--get-raw-structure) (lambda () nil))
+                ((symbol-function 'auth-source-sops--extract-branch) (lambda (_k) "x"))
+                ((symbol-function 'auth-source-sops-parse)
+                 (lambda (_f _o) [((user . "u0") (secret . "s0"))
+                                  ((user . "u1") (secret . "s1"))]))
+                ((symbol-function 'auth-source-sops--run-sops)
+                 (lambda (args)
+                   (when (member "set" args) (push (nth 2 args) set-paths))
+                   "")))
+        ;; Delete index 0; index 1 should be rewritten as the lone element.
+        (auth-source-sops--do-delete
+         (list (list :sops-key "multi" :sops-index 0)) nil nil nil nil)
+        (should (equal (nreverse set-paths) '("[\"multi\"][0]")))))))
+
 (provide 'unit-tests)
