@@ -377,10 +377,6 @@ Call this if you've updated your SSH key and need to re-derive."
          (json-parse-string output :object-type 'alist :array-type 'array))
         (t (error "File parser not implemented for %s" file))))
 
-(defun auth-source-sops-get (key entry)
-  (let ((data (auth-source-sops-parse-entry entry)))
-    (cdr (assoc key (car data)))))
-
 (defun auth-source-sops--list-of-alists-p (val)
   "Return non-nil if VAL is a list of alists."
   (and (listp val)
