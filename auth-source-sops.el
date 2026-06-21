@@ -227,38 +227,59 @@ subcommand used in error messages."
    (list "decrypt" "--extract" (format "[\"%s\"]" key)
          auth-source-sops-file)))
 
+(defun auth-source-sops--results-from-entries (entries host user port require)
+  "Build auth-source results from normalized ENTRIES matching the criteria.
+Keeps the ENTRIES satisfying HOST, USER, PORT and REQUIRE and turns each
+into a result.  This is the shared tail of every search method and is
+agnostic to the result limit; each method applies its own."
+  (mapcar (lambda (entry)
+            (auth-source-sops--build-result entry user port))
+          (cl-remove-if-not
+           (lambda (entry)
+             (auth-source-sops--entry-matches-criteria-p entry host user port require))
+           entries)))
+
+(defun auth-source-sops--search-full (host user port require max)
+  "Search by decrypting the whole file once and matching in memory.
+Eagerly explodes every entry, filters by HOST, USER, PORT and REQUIRE,
+and applies MAX as a post-filter."
+  (let* ((decrypted (auth-source-sops-decrypt))
+         (parsed (auth-source-sops-parse auth-source-sops-file decrypted))
+         (exploded (mapcan #'auth-source-sops-parse-entry parsed))
+         (results (auth-source-sops--results-from-entries
+                   exploded host user port require)))
+    (if (and max (> max 0)) (seq-take results max) results)))
+
+(defun auth-source-sops--search-incremental (host user port require max)
+  "Search by decrypting only the branches whose key matches HOST.
+Uses the unencrypted top-level key as a search index and stops
+extracting branches once MAX results are collected, so no branch is
+decrypted unnecessarily.  Filters by HOST, USER, PORT and REQUIRE."
+  (let ((raw-parsed (auth-source-sops--get-raw-structure))
+        (results nil))
+    (cl-loop for (key . _value) in raw-parsed
+             until (and max (> max 0) (>= (length results) max))
+             do (let ((key-str (format "%s" key)))
+                  (unless (member key-str '("sops" "data"))
+                    (let ((parsed-key (auth-source-sops-entry-parse-key key)))
+                      (when (auth-source-sops--match-p (alist-get 'host parsed-key) host)
+                        (let* ((decrypted-branch (auth-source-sops--extract-branch key))
+                               (branch-parsed (auth-source-sops-parse auth-source-sops-file decrypted-branch))
+                               (exploded (auth-source-sops-parse-entry (cons key branch-parsed))))
+                          (setq results
+                                (append results
+                                        (auth-source-sops--results-from-entries
+                                         exploded host user port require)))))))))
+    (if (and max (> max 0)) (seq-take results max) results)))
+
 (defun auth-source-sops--multiple-results (host user port &optional require max)
-  "Execute the search using the configured search method."
-  (if (eq auth-source-sops-search-method :full)
-      (let* ((decrypted (auth-source-sops-decrypt))
-             (parsed (auth-source-sops-parse auth-source-sops-file decrypted))
-             (exploded (mapcan #'auth-source-sops-parse-entry parsed))
-             (results (mapcar (lambda (entry)
-                                (auth-source-sops--build-result entry user port))
-                              (cl-remove-if-not (lambda (entry)
-                                                  (auth-source-sops--entry-matches-criteria-p
-                                                   entry host user port require))
-                                                exploded))))
-        (if (and max (> max 0)) (seq-take results max) results))
-    (let* ((raw-parsed (auth-source-sops--get-raw-structure))
-           (results nil))
-      (cl-loop for (key . _value) in raw-parsed
-               until (and max (> max 0) (>= (length results) max))
-               do (let ((key-str (format "%s" key)))
-                    (unless (member key-str '("sops" "data"))
-                      (let ((parsed-key (auth-source-sops-entry-parse-key key)))
-                        (when (auth-source-sops--match-p (alist-get 'host parsed-key) host)
-                          (let* ((decrypted-branch (auth-source-sops--extract-branch key))
-                                 (branch-parsed (auth-source-sops-parse auth-source-sops-file decrypted-branch))
-                                 (exploded (auth-source-sops-parse-entry (cons key branch-parsed)))
-                                 (branch-results (mapcar (lambda (entry)
-                                                           (auth-source-sops--build-result entry user port))
-                                                         (cl-remove-if-not (lambda (entry)
-                                                                             (auth-source-sops--entry-matches-criteria-p
-                                                                              entry host user port require))
-                                                                           exploded))))
-                            (setq results (append results branch-results))))))))
-      (if (and max (> max 0)) (seq-take results max) results))))
+  "Execute the search using the configured search method.
+Dispatches on `auth-source-sops-search-method', signalling an error
+for an unrecognised method."
+  (pcase auth-source-sops-search-method
+    (:full (auth-source-sops--search-full host user port require max))
+    (:incremental (auth-source-sops--search-incremental host user port require max))
+    (method (error "Unknown auth-source-sops-search-method: %s" method))))
 
 (defvar auth-source-sops-backend
   (auth-source-backend
