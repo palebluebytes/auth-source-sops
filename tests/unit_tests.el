@@ -81,6 +81,8 @@
   (auth-source-sops-test-with-mock-environment
     (let ((extract-calls 0)
           (raw-content "\nkey1: ENC[...]\nkey2: ENC[...]\n"))
+      ;; One seam: stub `--run-sops' instead of make-process and the
+      ;; whole subprocess polling protocol (see ADR/architecture review).
       (cl-letf* (((symbol-function 'auth-source-sops-get-string-from-file)
                   (lambda (_path) raw-content))
                  ((symbol-function 'auth-source-sops-decrypt)
@@ -96,22 +98,15 @@
                       '((user . "apikey") (secret . "6")))
                      (t
                       '((secret . "secret-value"))))))
-                 ((symbol-function 'process-live-p) (lambda (_p) nil))
-                 ((symbol-function 'process-exit-status) (lambda (_p) 0))
-                 ((symbol-function 'accept-process-output) (lambda (&rest _args) t))
-                 ((symbol-function 'set-process-query-on-exit-flag) (lambda (&rest _args) nil))
-                 ((symbol-function 'make-process)
-                  (lambda (&rest args)
-                    (let ((command (plist-get args :command)))
-                      (when (member "--extract" command)
-                        (setq extract-calls (1+ extract-calls))
-                        (let ((key (nth 3 command)))
-                          (with-current-buffer (plist-get args :buffer)
-                            (insert (if (string-match "api" key)
-                                        "user: apikey\nsecret: 6"
-                                      "example-secret"))))
-                        (funcall (plist-get args :sentinel) 'fake-proc "finished\n"))
-                      'fake-proc))))
+                 ((symbol-function 'auth-source-sops--run-sops)
+                  (lambda (args)
+                    (if (member "--extract" args)
+                        (let ((key (nth 2 args)))
+                          (setq extract-calls (1+ extract-calls))
+                          (if (string-match "api" key)
+                              "user: apikey\nsecret: 6"
+                            "example-secret"))
+                      (error "Unexpected sops call: %S" args)))))
         (setq auth-source-sops-search-method :incremental)
         
         (let ((results (auth-source-search :host "github" :max 1)))
@@ -135,14 +130,12 @@
                  ((symbol-function 'read-string) (lambda (_prompt &optional _init _hist default) (or default "testuser")))
                  ((symbol-function 'read-passwd) (lambda (_prompt) "testpass"))
                  ((symbol-function 'auth-source-sops-get-string-from-file) (lambda (_) "fake-key"))
-                 ((symbol-function 'call-process)
-                  (lambda (_exe _infile destination _display &rest args)
-                    (if (member "set" args)
-                        (progn
-                          (setq set-calls (1+ set-calls))
-                          (setq last-payload (nth 3 args))
-                          0)
-                      0))))
+                 ((symbol-function 'auth-source-sops--run-sops)
+                  (lambda (args)
+                    (when (member "set" args)
+                      (setq set-calls (1+ set-calls))
+                      (setq last-payload (nth 3 args)))
+                    "")))
         
         (setq auth-source-sops-search-method :incremental)
         (let ((results (auth-source-search :host "newhost" :create t)))

@@ -174,46 +174,58 @@ Format: ((filename . (mod-time . parsed-structure)))")
                     (cl-remove filename auth-source-sops--raw-cache :test #'equal :key #'car)))
         parsed))))
 
-(defun auth-source-sops--extract-branch (key)
-  "Decrypt only the branch at KEY using `sops --extract'."
-  (let ((output-buffer (generate-new-buffer " *sops-extract*"))
-        (error-buffer (generate-new-buffer " *sops-extract-error*"))
+(defun auth-source-sops--run-sops (args)
+  "Invoke sops with ARGS and return its standard output as a string.
+ARGS is the argument list passed after the executable, e.g.
+\(\"decrypt\" FILE) or (\"set\" FILE PATH JSON).  The Age key is
+ensured within a scoped `process-environment' for the duration of the
+call (see `auth-source-sops--ensure-age-key'), the process is bounded
+by `auth-source-sops-process-timeout', and a non-zero exit status or a
+timeout signals an error.  The first element of ARGS names the sops
+subcommand used in error messages."
+  (let ((process-environment (copy-sequence process-environment))
+        (output-buffer (generate-new-buffer " *sops-output*"))
+        (error-buffer (generate-new-buffer " *sops-error*"))
+        (subcommand (or (car args) "command"))
         (exit-code nil)
         (proc-done nil))
-    (let ((process-environment (copy-sequence process-environment)))
-      (unwind-protect
-          (progn
-            (auth-source-sops--ensure-age-key)
-            (let ((proc (make-process
-                         :name "sops-extract"
-                         :buffer output-buffer
-                         :stderr error-buffer
-                         :connection-type 'pipe
-                         :command (list auth-source-sops-executable "decrypt"
-                                        "--extract" (format "[\"%s\"]" key)
-                                        auth-source-sops-file)
-                         :sentinel (lambda (p _e)
-                                     (when (not (process-live-p p))
-                                       (setq exit-code (process-exit-status p))
-                                       (setq proc-done t))))))
-              (set-process-query-on-exit-flag proc nil)
-              (when-let* ((err-proc (get-buffer-process error-buffer)))
-                (set-process-query-on-exit-flag err-proc nil))
-              (let ((start-time (float-time)))
-                (while (not proc-done)
-                  (accept-process-output proc 0.1)
-                  (unless (process-live-p proc)
-                    (setq exit-code (process-exit-status proc))
-                    (setq proc-done t))
-                  (when (> (- (float-time) start-time) auth-source-sops-process-timeout)
-                    (delete-process proc)
-                    (error "Sops extract timed out for %s" key))))
-              (if (zerop exit-code)
-                  (with-current-buffer output-buffer (buffer-string))
-                (error "Sops extract failed: %s"
-                       (with-current-buffer error-buffer (buffer-string))))))
-        (kill-buffer output-buffer)
-        (kill-buffer error-buffer)))))
+    (unwind-protect
+        (progn
+          (auth-source-sops--ensure-age-key)
+          (let ((proc (make-process
+                       :name (format "sops-%s" subcommand)
+                       :buffer output-buffer
+                       :stderr error-buffer
+                       :connection-type 'pipe
+                       :command (cons auth-source-sops-executable args)
+                       :sentinel (lambda (p _e)
+                                   (when (not (process-live-p p))
+                                     (setq exit-code (process-exit-status p))
+                                     (setq proc-done t))))))
+            (set-process-query-on-exit-flag proc nil)
+            (when-let* ((err-proc (get-buffer-process error-buffer)))
+              (set-process-query-on-exit-flag err-proc nil))
+            (let ((start-time (float-time)))
+              (while (not proc-done)
+                (accept-process-output proc 0.1)
+                (unless (process-live-p proc)
+                  (setq exit-code (process-exit-status proc))
+                  (setq proc-done t))
+                (when (> (- (float-time) start-time) auth-source-sops-process-timeout)
+                  (delete-process proc)
+                  (error "Sops %s timed out" subcommand)))))
+          (if (zerop exit-code)
+              (with-current-buffer output-buffer (buffer-string))
+            (error "Sops %s failed: %s" subcommand
+                   (with-current-buffer error-buffer (buffer-string)))))
+      (kill-buffer output-buffer)
+      (kill-buffer error-buffer))))
+
+(defun auth-source-sops--extract-branch (key)
+  "Decrypt only the branch at KEY using `sops --extract'."
+  (auth-source-sops--run-sops
+   (list "decrypt" "--extract" (format "[\"%s\"]" key)
+         auth-source-sops-file)))
 
 (defun auth-source-sops--multiple-results (host user port &optional require max)
   "Execute the search using the configured search method."
@@ -332,42 +344,9 @@ Call this if you've updated your SSH key and need to re-derive."
   (message "SSH-derived Age key cache cleared"))
 
 (defun auth-source-sops-decrypt ()
-  (let ((process-environment (copy-sequence process-environment)))
-    (when (file-exists-p auth-source-sops-file)
-      (auth-source-sops--check-permissions auth-source-sops-file))
-    (auth-source-sops--ensure-age-key)
-    (with-temp-buffer
-      (let ((output-buffer (generate-new-buffer " *sops-output*"))
-            (error-buffer (generate-new-buffer " *sops-error*"))
-            (exit-code nil)
-            (proc-done nil))
-        (unwind-protect
-            (progn
-              (let ((proc (make-process
-                           :name "sops-decrypt"
-                           :buffer output-buffer
-                           :stderr error-buffer
-                           :connection-type 'pipe
-                           :command (list auth-source-sops-executable "decrypt" auth-source-sops-file)
-                           :sentinel (lambda (p _e)
-                                       (when (not (process-live-p p))
-                                         (setq exit-code (process-exit-status p))
-                                         (setq proc-done t))))))
-                (set-process-query-on-exit-flag proc nil)
-                (when-let* ((err-proc (get-buffer-process error-buffer)))
-                  (set-process-query-on-exit-flag err-proc nil))
-                (let ((start-time (float-time)))
-                  (while (not proc-done)
-                    (accept-process-output proc 0.1)
-                    (when (> (- (float-time) start-time) auth-source-sops-process-timeout)
-                      (delete-process proc)
-                      (error "Sops decryption timed out")))))
-              (unless (zerop exit-code)
-                (error "Sops decryption failed: %s"
-                       (with-current-buffer error-buffer (buffer-string))))
-              (with-current-buffer output-buffer (buffer-string)))
-          (kill-buffer output-buffer)
-          (kill-buffer error-buffer))))))
+  (when (file-exists-p auth-source-sops-file)
+    (auth-source-sops--check-permissions auth-source-sops-file))
+  (auth-source-sops--run-sops (list "decrypt" auth-source-sops-file)))
 
 (defun auth-source-sops-parse (file output)
   (cond ((string-suffix-p ".yaml" file)
@@ -477,39 +456,29 @@ Keys like `machine' and `password' are normalized."
                         (if (vectorp branch-parsed)
                             (append (append branch-parsed nil) (list entry))
                           (list branch-parsed entry)))
-                    entry))
-         (exit-code 0))
+                    entry)))
 
-      (auth-source-sops--ensure-age-key)
+    ;; 1. Unset the key first to ensure a clean state and type
+    (when existing-pair
+      (auth-source-sops--run-sops
+       (list "unset" auth-source-sops-file (format "[\"%s\"]" host-str))))
 
-      ;; 1. Unset the key first to ensure a clean state and type
-      (when existing-pair
-               (call-process auth-source-sops-executable nil nil nil
-                             "unset" auth-source-sops-file (format "[\"%s\"]" host-str)))
+    ;; 2. Save the value. If it's a list, build an array via indexed paths to circumvent sops limitations.
+    (if (or (vectorp new-val) (auth-source-sops--list-of-alists-p new-val))
+        (let ((idx 0)
+              (new-list (if (vectorp new-val) (append new-val nil) new-val)))
+          (dolist (item new-list)
+            (auth-source-sops--run-sops
+             (list "set" auth-source-sops-file
+                   (format "[\"%s\"][%d]" host-str idx) (json-encode item)))
+            (setq idx (1+ idx))))
+      ;; Single entry
+      (auth-source-sops--run-sops
+       (list "set" auth-source-sops-file
+             (format "[\"%s\"]" host-str) (json-encode new-val))))
 
-      ;; 2. Save the value. If it's a list, build an array via indexed paths to circumvent sops limitations.
-      (if (or (vectorp new-val) (auth-source-sops--list-of-alists-p new-val))
-          (let ((idx 0)
-                (new-list (if (vectorp new-val) (append new-val nil) new-val)))
-            (dolist (item new-list)
-              (let ((json-item (json-encode item))
-                    (path (format "[\"%s\"][%d]" host-str idx)))
-                (let ((curr-exit (call-process auth-source-sops-executable nil nil nil
-                                               "set" auth-source-sops-file path json-item)))
-                  (unless (zerop curr-exit) (setq exit-code curr-exit))))
-              (setq idx (1+ idx))))
-        ;; Single entry
-        (let ((json-item (json-encode new-val))
-              (path (format "[\"%s\"]" host-str)))
-          (setq exit-code
-                (call-process auth-source-sops-executable nil nil nil
-                              "set" auth-source-sops-file path json-item))))
-    
-      (if (zerop exit-code)
-          (progn
-            (setq auth-source-sops--raw-cache nil)
-            t)
-        (error "Sops set failed with exit code %s" exit-code))))
+    (setq auth-source-sops--raw-cache nil)
+    t))
 
 (defun auth-source-sops--do-delete (results _host _user _port _require)
   (let ((by-key (make-hash-table :test 'equal)))
@@ -538,18 +507,10 @@ Keys like `machine' and `password' are normalized."
     results))
 
 (defun auth-source-sops--unset (key)
-  (let ((exit-code nil))
-    (let ((process-environment (copy-sequence process-environment)))
-      (with-temp-buffer
-        (auth-source-sops--ensure-age-key)
-        (setq exit-code
-              (call-process auth-source-sops-executable nil (list t t) nil
-                            "unset" auth-source-sops-file (format "[\"%s\"]" key)))
-        (if (zerop exit-code)
-            (progn
-              (setq auth-source-sops--raw-cache nil)
-              t)
-          (error "Sops unset failed: %s" (buffer-string)))))))
+  (auth-source-sops--run-sops
+   (list "unset" auth-source-sops-file (format "[\"%s\"]" key)))
+  (setq auth-source-sops--raw-cache nil)
+  t)
 
 (provide 'auth-source-sops)
 ;;; auth-source-sops.el ends here
