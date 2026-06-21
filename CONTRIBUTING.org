@@ -18,28 +18,29 @@ Feature requests are welcome. Please open an issue to discuss your ideas before 
 
 ** Development Setup
 
-This project uses [[https://github.com/alphapapa/makem.sh][makem.sh]] to simplify building, linting, and testing.
+This project uses [[https://nixos.org/][Nix]] for reproducible development and CI. The flake pins every dependency, including the =sops= and =ssh-to-age= binaries the test suite shells out to, so contributors and CI run against identical versions.
 
-*** Requirements
-- Emacs 28.1 or later.
-- =sops= executable.
-- =bash= (for running =makem.sh=).
-
-*** Running Linters and Tests
-Before submitting a pull request, please ensure that all linters and tests pass:
+*** Using Nix (recommended)
 
 #+begin_src bash
-# Run all linters and tests in a sandbox
-./makem.sh -vv --sandbox all
+nix develop      # shell with Emacs, sops, ssh-to-age, etc. on PATH
+run-tests        # byte-compile, lint, checkdoc, and run all tests
 #+end_src
 
-You can also run specific rules:
-#+begin_src bash
-# Run only tests
-./makem.sh -vv --sandbox test
+To run the full CI matrix across every supported Emacs version:
 
-# Run only linters
-./makem.sh -vv --sandbox lint
+#+begin_src bash
+nix flake check -L
+#+end_src
+
+*** Without Nix
+
+If you already have the dependencies installed (Emacs 28.1 or later, =sops=, and =ssh-to-age=), the =Makefile= runs the same steps:
+
+#+begin_src bash
+make all     # compile, lint, and test
+make test    # tests only
+make lint    # linters only
 #+end_src
 
 * Standards
@@ -47,7 +48,8 @@ You can also run specific rules:
 ** Code Style
 - Use standard Emacs Lisp indentation.
 - We use =apheleia= or =indent-region= to maintain consistent formatting.
-- CI enforces indentation via =makem.sh lint-indent=.
+- Nix files are formatted with =nixpkgs-fmt=; CI enforces this via the =nixpkgs-fmt= flake check.
+- CI runs the test suite across every supported Emacs version (28.1 through 30.2 and snapshot).
 
 ** Documentation
 - All functions and variables should have descriptive docstrings.
