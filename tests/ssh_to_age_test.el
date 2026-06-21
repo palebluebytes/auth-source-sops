@@ -1,4 +1,4 @@
-;;; ssh_to_age_test.el --- Tests for SSH-to-Age integration -*- lexical-binding: t; no-byte-compile: t -*-
+;;; ssh_to_age_test.el --- Tests for SSH-to-Age integration -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
@@ -58,13 +58,18 @@
     (should (null (getenv "SOPS_AGE_KEY")))))
 
 (ert-deftest auth-source-sops-ensure-age-key-file-mode-test ()
-  "Test that 'file mode reads from auth-source-sops-age-key file."
-  (let ((auth-source-sops-age-key-source 'file)
-        (auth-source-sops-age-key (expand-file-name "age" auth-source-sops-test-dir))
-        (process-environment (copy-sequence process-environment)))
-    (setenv "SOPS_AGE_KEY" nil)
-    (auth-source-sops--ensure-age-key)
-    (should (string-prefix-p "AGE-SECRET-KEY-" (getenv "SOPS_AGE_KEY")))))
+  "Test that 'file mode reads from auth-source-sops-age-key file.
+Uses a private-permission copy of the key so the permission check does
+not warn during the run."
+  (auth-source-sops-test-with-temp-file key-file ".txt"
+    (copy-file (expand-file-name "age" auth-source-sops-test-dir) key-file t)
+    (set-file-modes key-file #o600)
+    (let ((auth-source-sops-age-key-source 'file)
+          (auth-source-sops-age-key key-file)
+          (process-environment (copy-sequence process-environment)))
+      (setenv "SOPS_AGE_KEY" nil)
+      (auth-source-sops--ensure-age-key)
+      (should (string-prefix-p "AGE-SECRET-KEY-" (getenv "SOPS_AGE_KEY"))))))
 
 (ert-deftest auth-source-sops-ensure-age-key-file-mode-missing-file-test ()
   "Test that 'file mode errors when file doesn't exist."

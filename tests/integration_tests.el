@@ -1,8 +1,7 @@
+;;; integration_tests.el --- Integration tests for auth-source-sops -*- lexical-binding: t -*-
 (require 'cl-lib)
 (require 'ert)
 (require 'test-helper)
-
-(require 'auth-source-sops (expand-file-name "../auth-source-sops.el" (file-name-directory (or load-file-name buffer-file-name))))
 
 (defun auth-source-sops-test-integration-setup (format)
   "Setup a fresh sops file for testing. Returns the temp file path."

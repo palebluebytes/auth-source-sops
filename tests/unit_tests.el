@@ -1,8 +1,7 @@
+;;; unit_tests.el --- Unit tests for auth-source-sops -*- lexical-binding: t -*-
 (require 'cl-lib)
 (require 'ert)
 (require 'test-helper)
-
-(require 'auth-source-sops (expand-file-name "../auth-source-sops.el" (file-name-directory (or load-file-name buffer-file-name))))
 
 (ert-deftest auth-source-sops-parse-fixture-test ()
   "Real JSON parsing of the fixture yields the expected top-level entries."
