@@ -38,7 +38,7 @@ nix flake check -L
 If you already have the dependencies installed (Emacs 28.1 or later, =sops=, and =ssh-to-age=), the =Makefile= runs the same steps:
 
 #+begin_src bash
-make all     # compile, lint, and test
+make all     # compile, byte-compile tests, lint, and test
 make test    # tests only
 make lint    # linters only
 #+end_src

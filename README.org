@@ -6,9 +6,9 @@ Integrate [[https://getsops.io/][sops]] with Emacs ~auth-source~. This package a
 
 ** Prerequisites
 
-1. *sops binary*: The [[https://getsops.io/][sops]] executable must be installed and available in your ~exec-path~. Tested with **v3.11.0**.
+1. *sops binary*: The [[https://getsops.io/][sops]] executable must be installed and available in your ~exec-path~. Tested with **v3.11.0**–**v3.13.1**.
 2. *yaml.el*: Required for parsing decrypted YAML data.
-3. *Emacs 25.1+*: Built-in ~json.el~ is used for JSON support.
+3. *Emacs 28.1+*: Required (see ~Package-Requires~). Built-in ~json.el~ (~json-parse-string~) is used for JSON support.
 
 ** 1. Installation
 
@@ -101,6 +101,10 @@ All options can be configured via ~M-x customize-group auth-source-sops~.
 
 - ~auth-source-sops-executable~ :: Path to the ~sops~ executable.
   - Default: ~"sops"~
+- ~auth-source-sops-process-timeout~ :: Timeout, in seconds, for each ~sops~ invocation (decrypt, extract, set, unset).
+  - Default: ~20.0~
+- ~auth-source-sops-error-on-fail~ :: When non-nil, a ~sops~ failure during a search signals an error. When nil, the search returns ~nil~ instead, so other entries in ~auth-sources~ can still be tried.
+  - Default: ~t~
 - ~auth-source-sops-file~ :: The path to your encrypted credentials file.
   - Default: ~"~/.authinfo.sops.yaml"~
 - ~auth-source-sops-age-key~ :: Path to a file containing your `age` private key. Used when ~auth-source-sops-age-key-source~ is set to ~'file~.
@@ -163,6 +167,9 @@ make compile
 
 # Run all tests
 make test
+
+# Byte-compile the test suite (warnings are errors)
+make compile-tests
 
 # Lint the code (requires package-lint)
 make lint

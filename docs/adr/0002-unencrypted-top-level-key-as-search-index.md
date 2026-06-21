@@ -2,9 +2,10 @@
 
 Incremental search (see ADR-0001) selects which branch to decrypt *before* invoking
 sops, so it matches the requested host against the file's top-level keys. sops encrypts
-values but leaves keys in cleartext by default, so this requires the host to appear in
-the top-level key (`github.com:`, `user@github.com:22`, or a hierarchical key containing
-it) and means host/user/port identifiers are stored unencrypted.
+values but leaves keys in cleartext by default, so this requires the host to be the
+top-level key (optionally with a `user@` prefix and/or `:port` suffix, e.g.
+`github.com`, `user@github.com:22`) and means host/user/port identifiers are stored
+unencrypted. Matching is exact, not substring — see ADR-0007.
 
 We accept this metadata exposure deliberately: it matches how Emacs `auth-source` and
 `.netrc` already work, where the `machine`/`login`/`port` fields are plaintext and only
