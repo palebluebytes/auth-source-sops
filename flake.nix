@@ -59,7 +59,6 @@
             ssh-to-age
             yq-go
             findutils
-            gh
           ];
 
           # Unified test script for both local dev and CI

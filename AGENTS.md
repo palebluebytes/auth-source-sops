@@ -4,7 +4,7 @@
 
 ### Issue tracker
 
-Issues are tracked in this repo's GitHub Issues (`palebluebytes/auth-source-sops`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues are tracked in this repo's GitHub Issues (`palebluebytes/auth-source-sops`). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
